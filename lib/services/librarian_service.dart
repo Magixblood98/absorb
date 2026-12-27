@@ -270,6 +270,8 @@ class LibrarianService extends ChangeNotifier {
       _auth != null && _auth!.isAuthenticated && !_auth!.isBookOrbit && (_auth!.activeServerUrl?.isNotEmpty ?? false);
 
   bool get isAdmin {
+    final u = _me?['user'];
+    if (u is Map && u['admin'] == true) return true;
     if (_me?['is_admin'] == true) return true;
     return _auth?.isAdmin == true;
   }

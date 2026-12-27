@@ -37,12 +37,19 @@ jobs:
       - name: Analyze custom files
         run: |
           flutter analyze \
+            lib/main.dart \
             lib/services/tailscale_service.dart \
             lib/services/librarian_service.dart \
             lib/widgets/tailscale_toggle_pill.dart \
             lib/widgets/librarian_widgets.dart \
             lib/screens/librarian_screen.dart \
+            lib/screens/app_shell.dart \
+            lib/screens/home_screen.dart \
+            lib/screens/library_screen.dart \
+            lib/screens/absorbing_screen.dart \
+            lib/screens/settings_screen.dart \
             lib/widgets/audible_series_sheet.dart \
+            lib/widgets/book_detail_sheet.dart \
             lib/widgets/nav_hold_options.dart \
             test/librarian_service_test.dart
 

@@ -107,7 +107,7 @@ class LibrarianHeaderButton extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: () {
-                hapticLight();
+                Haptics.light();
                 LibrarianScreen.open(context, initialTab: openCount > 0 ? 1 : 0);
               },
               borderRadius: BorderRadius.circular(20),
@@ -202,7 +202,7 @@ class _LibrarianFollowButtonsState extends State<LibrarianFollowButtons> {
   Future<void> _toggle(String scope) async {
     final info = _info;
     if (info == null || _busyScope != null) return;
-    hapticLight();
+    Haptics.light();
     final key = '${scope}_follow';
     final current = info[key] as Map<String, dynamic>?;
     final name = (scope == 'series' ? info['series'] : info['author'])?.toString() ?? '';

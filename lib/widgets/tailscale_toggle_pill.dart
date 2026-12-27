@@ -11,7 +11,7 @@ class TailscaleTogglePill extends StatelessWidget {
 
   Future<void> _toggle(BuildContext context, TailscaleService ts) async {
     if (ts.busy) return;
-    hapticLight();
+    Haptics.light();
     final turningOn = !ts.connected;
     final ok = await ts.toggle();
     if (!context.mounted) return;

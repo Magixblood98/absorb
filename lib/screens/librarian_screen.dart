@@ -411,7 +411,7 @@ class _FindTabState extends State<_FindTab> with AutomaticKeepAliveClientMixin {
   Future<void> _getBook(Map<String, dynamic> r) async {
     final key = (r['key'] ?? r['title'] ?? '').toString();
     if (_gettingKeys.contains(key)) return;
-    hapticLight();
+    Haptics.light();
     setState(() => _gettingKeys.add(key));
     try {
       final res = await _librarian.request(r);
@@ -1063,7 +1063,7 @@ class _RequestsTabState extends State<_RequestsTab> with AutomaticKeepAliveClien
   Future<void> _retry(Map<String, dynamic> r) async {
     final id = r['id']?.toString();
     if (id == null) return;
-    hapticLight();
+    Haptics.light();
     setState(() => _busyIds.add(id));
     try {
       await _librarian.retry(id);
@@ -1560,7 +1560,7 @@ class _FollowingTabState extends State<_FollowingTab> with AutomaticKeepAliveCli
   Future<void> _checkAll() async {
     final list = _librarian.follows;
     if (_checkingAll || list == null || list.isEmpty) return;
-    hapticLight();
+    Haptics.light();
     setState(() => _checkingAll = true);
     var ok = 0;
     try {
@@ -1587,7 +1587,7 @@ class _FollowingTabState extends State<_FollowingTab> with AutomaticKeepAliveCli
 
   Future<void> _checkOne(Map<String, dynamic> f) async {
     final id = f['id'].toString();
-    hapticLight();
+    Haptics.light();
     setState(() => _busy[id] = 'check');
     try {
       await _librarian.checkFollow(id);
@@ -1905,7 +1905,7 @@ class _NotificationsTabState extends State<_NotificationsTab>
   }
 
   Future<void> _save(Map<String, dynamic> patch) async {
-    hapticLight();
+    Haptics.light();
     setState(() => _busy = true);
     try {
       await _librarian.saveNotifications(patch);
