@@ -79,6 +79,9 @@ import 'widgets/expressive.dart';
 import 'widgets/beta_logging_notice.dart';
 import 'widgets/setup_link_login.dart';
 import 'widgets/bookorbit_password_session.dart';
+import 'services/librarian_service.dart';
+import 'services/tailscale_service.dart';
+import 'widgets/book_detail_sheet.dart' show showBookDetailSheet;
 import 'services/app_icon_service.dart';
 
 /// Global notifier so any widget (e.g. settings) can change the theme instantly.
@@ -887,9 +890,13 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   void _queueSetupLink(Uri uri) {
-    // A TV's code waits its turn like a setup link: opened by the link, the
-    // app has not loaded its saved sign-in yet.
-    if (!TvPairLink.isTvLink(uri) && !SetupLinkService.isSetupLink(uri)) return;
+    // A TV's code or Librarian item link waits its turn like a setup link:
+    // opened by the link, the app has not loaded its saved sign-in yet.
+    if (!TvPairLink.isTvLink(uri) &&
+        !SetupLinkService.isSetupLink(uri) &&
+        LibrarianService.parseItemDeepLink(uri) == null) {
+      return;
+    }
     if (_pendingSetupLink == uri || _activeSetupLink == uri) return;
     _pendingSetupLink = uri;
     _tryHandleSetupLink();
@@ -918,11 +925,62 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _handleSetupLink(Uri link) async {
+    final librarianItemId = LibrarianService.parseItemDeepLink(link);
+    if (librarianItemId != null) {
+      await _openLibrarianItemLink(librarianItemId);
+      return;
+    }
     if (TvPairLink.isTvLink(link)) {
       _openTvLink(link);
       return;
     }
     await handleSetupLinkLogin(context, link);
+  }
+
+  Future<void> _openLibrarianItemLink(String itemId) async {
+    if (!mounted) return;
+    final auth = context.read<AuthProvider>();
+    final lib = context.read<LibraryProvider>();
+    if (!auth.isAuthenticated) {
+      showOverlayToast(context, 'Sign in to open this audiobook', icon: Icons.info_outline_rounded);
+      return;
+    }
+    if (lib.isOffline) {
+      final ts = TailscaleService();
+      final status = await ts.refresh();
+      if (!mounted) return;
+      if (status.installed && !status.connected) {
+        final turnOn = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Open the audiobook?'),
+            content: const Text(
+              'Your server is reached through Tailscale, which is off. Turn it on to open the book?',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not now')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Turn on')),
+            ],
+          ),
+        );
+        if (turnOn != true || !mounted) return;
+        final ok = await ts.turnOn();
+        if (!mounted) return;
+        if (!ok) {
+          showOverlayToast(
+            context,
+            'Tailscale didn\'t connect. Open the Tailscale app to check it\'s signed in.',
+            icon: Icons.vpn_key_off_rounded,
+          );
+          return;
+        }
+      }
+      await lib.tryReconnect();
+      if (!mounted) return;
+    }
+    final navCtx = rootNavigatorKey.currentContext ?? context;
+    if (!navCtx.mounted) return;
+    showBookDetailSheet(navCtx, itemId);
   }
 
   /// A TV's QR code, passed on by its page: sign that TV in to this account.

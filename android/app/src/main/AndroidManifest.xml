@@ -48,6 +48,8 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="absorb" android:host="setup"/>
                 <data android:scheme="absorb" android:host="tv"/>
+                <data android:scheme="absorb" android:host="item"/>
+                <data android:scheme="absseries" android:host="item"/>
             </intent-filter>
             <!-- The Google TV / Android TV home screen entry. -->
             <intent-filter>
@@ -400,6 +402,8 @@
     </application>
 
     <queries>
+        <package android:name="com.tailscale.ipn" />
+        <package android:name="io.heckel.ntfy" />
         <provider android:authorities="androidx.car.app.connection" />
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>

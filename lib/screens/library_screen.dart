@@ -43,6 +43,9 @@ import 'upcoming_releases_screen.dart';
 import '../widgets/audible_series_sheet.dart' show showAudibleRegionPicker;
 import '../widgets/books_sheet_shared.dart'
     show coverGridCount, coverGridTextScale, CoverGridScope;
+import 'librarian_screen.dart';
+import '../widgets/librarian_widgets.dart';
+import '../widgets/tailscale_toggle_pill.dart';
 import '../widgets/offline_status_icon.dart';
 import '../widgets/rmab_config_sheet.dart'
     show kRmabBaseUrlKey, kRmabApiTokenKey;
@@ -3392,6 +3395,8 @@ class LibraryScreenState extends State<LibraryScreen>
       },
     );
     final actions = <Widget>[
+      const TailscaleTogglePill(),
+      const LibrarianHeaderButton(),
       if (hasMultipleLibraries)
         GestureDetector(
           onTap: () => showLibraryPickerSheet(context, lib),
@@ -4841,6 +4846,16 @@ class LibraryScreenState extends State<LibraryScreen>
                         showRmabSearchResultsSheet(context, initialQuery: q);
                       },
                     ),
+                  ] else if (!isPodcast && !auth.isBookOrbit && auth.isAuthenticated) ...[
+                    const SizedBox(height: 20),
+                    FilledButton.tonalIcon(
+                      icon: const Icon(Icons.travel_explore_rounded, size: 18),
+                      label: Text('Find "${_searchController.text.trim()}" in Librarian'),
+                      onPressed: () {
+                        final q = _searchController.text.trim();
+                        LibrarianScreen.open(context, initialTab: 0, initialQuery: q);
+                      },
+                    ),
                   ],
                 ],
               ),
@@ -5055,6 +5070,42 @@ class LibraryScreenState extends State<LibraryScreen>
         ..._searchTagResults.map(
           (name) =>
               TagResultTile(name: name, onTap: () => _applyTagFilter(name)),
+        ),
+      ],
+      // ─── LIBRARIAN FOOTER (ABS servers, non-podcast) ───
+      if (!isPodcast && !auth.isBookOrbit && auth.isAuthenticated) ...[
+        Padding(
+          padding: const EdgeInsets.only(top: 24),
+          child: Divider(color: cs.outlineVariant.withValues(alpha: 0.4)),
+        ),
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () {
+              final q = _searchController.text.trim();
+              LibrarianScreen.open(context, initialTab: 0, initialQuery: q);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(Icons.travel_explore_rounded, size: 20, color: cs.primary),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Find "${_searchController.text.trim()}" in Librarian',
+                      style: tt.bodyMedium?.copyWith(
+                        color: cs.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Icon(Icons.arrow_forward_rounded, size: 18, color: cs.primary),
+                ],
+              ),
+            ),
+          ),
         ),
       ],
       // ─── RMAB FOOTER (when results exist + RMAB configured) ───

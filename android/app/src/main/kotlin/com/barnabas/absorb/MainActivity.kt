@@ -1,9 +1,13 @@
 package com.barnabas.absorb
 
 import android.app.PictureInPictureParams
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
 import android.content.res.Configuration
 import android.util.Rational
 import android.hardware.display.DisplayManager
@@ -455,6 +459,112 @@ class MainActivity : AudioServiceActivity() {
         // GMS-backed channels (cast foreground service, wear bridges).
         // Resolves to the real impl in github/playstore, no-op in fdroid.
         PlatformIntegration.registerChannels(this, flutterEngine)
+
+        // Tailscale VPN control (broadcasts to com.tailscale.ipn/.IPNReceiver)
+        // and external app checks/links (ntfy for Librarian notifications).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.barnabas.absorb/tailscale")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "status" -> {
+                        val installed = isPackageInstalled("com.tailscale.ipn")
+                        if (!installed) {
+                            result.success(mapOf("installed" to false, "connected" to false))
+                        } else {
+                            Thread {
+                                val connected = isTailscaleConnected()
+                                Handler(Looper.getMainLooper()).post {
+                                    result.success(mapOf("installed" to true, "connected" to connected))
+                                }
+                            }.start()
+                        }
+                    }
+                    "connect" -> sendTailscaleBroadcast("com.tailscale.ipn.CONNECT_VPN", result)
+                    "disconnect" -> sendTailscaleBroadcast("com.tailscale.ipn.DISCONNECT_VPN", result)
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.barnabas.absorb/app_links")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isInstalled" -> {
+                        val pkg = call.argument<String>("package")
+                        if (pkg.isNullOrEmpty()) {
+                            result.error("ARGS", "No package given", null)
+                        } else {
+                            result.success(isPackageInstalled(pkg))
+                        }
+                    }
+                    "open" -> {
+                        val url = call.argument<String>("url")
+                        if (url.isNullOrEmpty()) {
+                            result.error("ARGS", "No link given", null)
+                        } else {
+                            result.success(openExternalUri(url))
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean {
+        return try {
+            packageManager.getPackageInfo(pkg, 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+    }
+
+    private fun sendTailscaleBroadcast(action: String, result: MethodChannel.Result) {
+        if (!isPackageInstalled("com.tailscale.ipn")) {
+            result.error("NOT_INSTALLED", "Tailscale isn't installed", null)
+            return
+        }
+        try {
+            val intent = Intent(action).apply {
+                setClassName("com.tailscale.ipn", "com.tailscale.ipn.IPNReceiver")
+            }
+            applicationContext.sendBroadcast(intent)
+            result.success(true)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to send $action", e)
+            result.error("BROADCAST_FAILED", "Couldn't reach the Tailscale app (${e.message})", null)
+        }
+    }
+
+    private fun isTailscaleConnected(): Boolean {
+        var socket: DatagramSocket? = null
+        return try {
+            socket = DatagramSocket()
+            socket.connect(InetAddress.getByName("100.100.100.100"), 53)
+            val local = socket.localAddress
+            if (local is Inet4Address) {
+                val b = local.address
+                b.size == 4 && (b[0].toInt() and 0xff) == 100 && (b[1].toInt() and 0xc0) == 64
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            socket?.close()
+        }
+    }
+
+    private fun openExternalUri(url: String): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (e: Exception) {
+            Log.e(TAG, "Couldn't open $url", e)
+            false
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

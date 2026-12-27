@@ -38,6 +38,7 @@ import '../screens/bookorbit_admin_screen.dart';
 import '../screens/bookorbit_api_keys_screen.dart';
 import '../screens/bookorbit_email_screen.dart';
 import '../screens/book_requests_screen.dart';
+import '../screens/librarian_screen.dart';
 import '../screens/achievements_screen.dart';
 import '../screens/server_notifications_screen.dart';
 import '../services/achievements.dart';
@@ -5762,6 +5763,15 @@ class SettingsScreenState extends State<SettingsScreen> {
       SettingsGroup(
         label: l.settingsGroupTools,
         children: [
+          if (!context.read<AuthProvider>().isBookOrbit &&
+              context.read<AuthProvider>().isAuthenticated)
+            SettingsTile(
+              icon: Icons.travel_explore_rounded,
+              title: 'Librarian',
+              subtitle: 'Find, request, follow series & ntfy alerts',
+              trailing: Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant.withValues(alpha: 0.5)),
+              onTap: () => LibrarianScreen.open(context),
+            ),
           if (_bookRequestsOn) ...[
             SettingsTile(
               icon: Icons.playlist_add_rounded,

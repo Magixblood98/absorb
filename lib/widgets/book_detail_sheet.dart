@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'librarian_widgets.dart';
 import 'overlay_toast.dart';
 import 'narration_download_dialog.dart';
 import '../services/media_overlay.dart';
@@ -1845,6 +1846,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> {
               ...syncNote,
               const SizedBox(height: 10),
               options,
+              LibrarianFollowButtons(libraryItemId: widget.itemId),
               if (topics.isNotEmpty) ...[
                 const SizedBox(height: 18),
                 Wrap(spacing: 8, runSpacing: 8, children: topics),
@@ -1866,6 +1868,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> {
       ...ExpressiveSquish.all(read),
       const SizedBox(height: 12),
       options,
+      LibrarianFollowButtons(libraryItemId: widget.itemId),
       ...activity,
       const SizedBox(height: 16),
       if (inCard != null)

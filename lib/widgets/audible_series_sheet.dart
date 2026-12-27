@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'expressive.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -8,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/app_localizations.dart';
 import '../providers/auth_provider.dart';
 import '../services/api_service.dart';
+import '../services/librarian_service.dart';
 import '../services/player_settings.dart';
 import '../services/rmab_service.dart';
 import '../services/scoped_prefs.dart';
@@ -16,6 +18,7 @@ import '../utils/app_platform.dart';
 import '../utils/series_number_match.dart';
 import 'adaptive_modal.dart';
 import 'audible_book_request.dart';
+import 'book_detail_sheet.dart' show showBookDetailSheet;
 import 'overlay_toast.dart';
 import 'rmab_book_detail_sheet.dart';
 import 'rmab_config_sheet.dart' show kRmabBaseUrlKey, kRmabApiTokenKey;
@@ -78,6 +81,8 @@ class _AudibleSeriesSheetState extends State<AudibleSeriesSheet> {
   late String _region;
   bool _rmabConfigured = false;
   bool _serverRequests = false;
+  bool _librarianAvailable = false;
+  final Set<String> _librarianRequesting = {};
   final Set<String> _selected = {};
   bool get _selecting => _selected.isNotEmpty;
   bool _bulkBusy = false;
@@ -89,6 +94,53 @@ class _AudibleSeriesSheetState extends State<AudibleSeriesSheet> {
     _loadRegionAndFetch();
     _loadRmabConfigured();
     _loadServerRequests();
+    _loadLibrarian();
+  }
+
+  Future<void> _loadLibrarian() async {
+    final auth = context.read<AuthProvider>();
+    if (!auth.isAuthenticated || auth.isBookOrbit) return;
+    final lib = LibrarianService();
+    lib.bindAuth(auth);
+    final ok = await lib.probeAvailable();
+    if (!mounted || !ok) return;
+    setState(() => _librarianAvailable = true);
+    unawaited(Future.wait([
+      lib.refreshOpen().catchError((_) => <Map<String, dynamic>>[]),
+      lib.loadDone().catchError((_) => <Map<String, dynamic>>[]),
+    ]).then((_) {
+      if (mounted) setState(() {});
+    }));
+  }
+
+  Future<void> _requestOneViaLibrarian(Map<String, dynamic> book) async {
+    final key = (book['asin'] ?? book['title'] ?? '').toString();
+    if (_librarianRequesting.contains(key)) return;
+    setState(() => _librarianRequesting.add(key));
+    try {
+      final res = await LibrarianService().requestAudibleBook(
+        book,
+        seriesName: widget.seriesName,
+      );
+      if (!mounted) return;
+      final title = (book['title'] ?? 'Book').toString();
+      if (res.state == 'owned') {
+        showOverlayToast(context, '$title is already in your library', icon: Icons.check_circle_outline_rounded);
+      } else {
+        showOverlayToast(context, 'Requested $title via Librarian', icon: Icons.download_rounded);
+      }
+      unawaited(LibrarianService().refreshOpen().catchError((_) => <Map<String, dynamic>>[]));
+    } on LibrarianException catch (e) {
+      if (mounted) {
+        showOverlayToast(
+          context,
+          e.offline ? 'Couldn\'t reach your server, so nothing was requested.' : e.message,
+          icon: Icons.error_outline_rounded,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _librarianRequesting.remove(key));
+    }
   }
 
   Future<void> _loadServerRequests() async {
@@ -189,9 +241,8 @@ class _AudibleSeriesSheetState extends State<AudibleSeriesSheet> {
   }) {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
-    // Request only missing-but-released books, from BookOrbit when this
-    // account can ask it, otherwise from ReadMeABook when that's set up.
-    final showRequest = (_serverRequests || _rmabConfigured) && !owned && !upcoming;
+    // Request only missing-but-released books, from Librarian, BookOrbit, or ReadMeABook.
+    final showRequest = (_librarianAvailable || _serverRequests || _rmabConfigured) && !owned && !upcoming;
     // Let upcoming or recently-released books be pushed onto the upcoming page
     // without rescanning the whole library.
     final canAddToUpcoming = upcoming || _isRecent(book);
@@ -217,15 +268,23 @@ class _AudibleSeriesSheetState extends State<AudibleSeriesSheet> {
           ),
         if (showRequest)
           ListTile(
-            leading: Icon(Icons.menu_book_rounded,
+            leading: Icon(
+                _librarianAvailable ? Icons.download_rounded : Icons.menu_book_rounded,
                 color: cs.onSurfaceVariant, size: 22),
-            title: Text(_serverRequests ? l.breqRequest : l.rmabRequestCta,
+            title: Text(
+                _librarianAvailable
+                    ? 'Request via Librarian'
+                    : (_serverRequests ? l.breqRequest : l.rmabRequestCta),
                 style: const TextStyle(
                     fontSize: 14, fontWeight: FontWeight.w500)),
             dense: true,
             visualDensity: VisualDensity.compact,
             onTap: () {
               Navigator.pop(menu);
+              if (_librarianAvailable) {
+                unawaited(_requestOneViaLibrarian(book));
+                return;
+              }
               final api = context.read<AuthProvider>().apiService;
               if (_serverRequests && api != null) {
                 requestAudibleBooks(context, api, [(book: book, seriesName: widget.seriesName)]);
@@ -294,9 +353,43 @@ class _AudibleSeriesSheetState extends State<AudibleSeriesSheet> {
     if (books.isEmpty) return;
     final api = context.read<AuthProvider>().apiService;
     setState(() => _bulkBusy = true);
-    final done = _serverRequests && api != null
-        ? await requestAudibleBooks(context, api, [for (final b in books) (book: b, seriesName: widget.seriesName)])
-        : await requestAudibleBooksFromRmab(context, books);
+    bool done;
+    if (_librarianAvailable) {
+      var requested = 0;
+      var ownedCount = 0;
+      String? lastErr;
+      for (final b in books) {
+        try {
+          final res = await LibrarianService().requestAudibleBook(b, seriesName: widget.seriesName);
+          if (res.state == 'owned') {
+            ownedCount++;
+          } else {
+            requested++;
+          }
+        } on LibrarianException catch (e) {
+          lastErr = e.message;
+          if (e.offline) break;
+        }
+      }
+      unawaited(LibrarianService().refreshOpen().catchError((_) => <Map<String, dynamic>>[]));
+      done = requested > 0 || ownedCount > 0;
+      if (mounted) {
+        final msg = requested > 0
+            ? 'Requested $requested book${requested == 1 ? '' : 's'} via Librarian'
+            : ownedCount > 0
+                ? 'Already in your library'
+                : (lastErr ?? 'Could not request books');
+        showOverlayToast(
+          context,
+          msg,
+          icon: done ? Icons.download_rounded : Icons.error_outline_rounded,
+        );
+      }
+    } else {
+      done = _serverRequests && api != null
+          ? await requestAudibleBooks(context, api, [for (final b in books) (book: b, seriesName: widget.seriesName)])
+          : await requestAudibleBooksFromRmab(context, books);
+    }
     if (!mounted) return;
     setState(() {
       _bulkBusy = false;
@@ -333,7 +426,7 @@ class _AudibleSeriesSheetState extends State<AudibleSeriesSheet> {
   }
 
   Widget _selectionBar(ColorScheme cs, TextTheme tt, AppLocalizations l) {
-    final canRequest = _serverRequests || _rmabConfigured;
+    final canRequest = _librarianAvailable || _serverRequests || _rmabConfigured;
     return Container(
       decoration: BoxDecoration(
         color: cs.surfaceContainerHigh,
@@ -677,6 +770,8 @@ class _AudibleSeriesSheetState extends State<AudibleSeriesSheet> {
                           Text(runtime, style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant.withValues(alpha: 0.5))),
                         ],
                       ]),
+                      if (_librarianAvailable && !owned && !upcoming)
+                        _buildLibrarianRow(cs, book),
                     ],
                   ),
                 ),
@@ -684,6 +779,71 @@ class _AudibleSeriesSheetState extends State<AudibleSeriesSheet> {
             ]),
         ),
       ),
+      ),
+    );
+  }
+
+  Widget _buildLibrarianRow(ColorScheme cs, Map<String, dynamic> book) {
+    final lib = LibrarianService();
+    final req = lib.findMatchingRequest(book, seriesName: widget.seriesName);
+    final reqState = req?['state']?.toString();
+    final key = (book['asin'] ?? book['title'] ?? '').toString();
+    final busy = _librarianRequesting.contains(key);
+
+    if (reqState == 'ready') {
+      final itemId = req?['library_item_id']?.toString();
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: ActionChip(
+          avatar: const Icon(Icons.headphones_rounded, size: 14, color: Colors.green),
+          label: const Text('Ready in library', style: TextStyle(fontSize: 11)),
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          onPressed: (itemId != null && itemId.isNotEmpty)
+              ? () => showBookDetailSheet(context, itemId)
+              : null,
+        ),
+      );
+    }
+
+    if (reqState != null && kLibrarianOpen.contains(reqState)) {
+      final pct = librarianPercent(req?['progress']);
+      final label = reqState == 'downloading'
+          ? 'Downloading · $pct%'
+          : (kLibrarianChipText[reqState] ?? 'Requested');
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: (reqState == 'not_found' ? Colors.amber : cs.primary).withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: reqState == 'not_found' ? Colors.amber.shade400 : cs.primary,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: FilledButton.tonalIcon(
+        onPressed: busy ? null : () => _requestOneViaLibrarian(book),
+        style: FilledButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        icon: busy
+            ? const SizedBox(width: 12, height: 12, child: AdaptiveSpinner(strokeWidth: 1.8))
+            : const Icon(Icons.download_rounded, size: 14),
+        label: Text(busy ? 'Requesting…' : 'Get via Librarian', style: const TextStyle(fontSize: 11.5)),
       ),
     );
   }

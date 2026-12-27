@@ -37,6 +37,8 @@ import '../widgets/collection_detail_sheet.dart';
 import '../widgets/section_detail_sheet.dart';
 import '../widgets/feature_hint.dart';
 import '../widgets/hover_cover_actions.dart';
+import '../widgets/librarian_widgets.dart';
+import '../widgets/tailscale_toggle_pill.dart';
 import '../widgets/offline_status_icon.dart';
 import '../widgets/desktop_batch_actions.dart';
 import '../widgets/desktop_cover_size_control.dart';
@@ -623,6 +625,8 @@ class HomeScreenState extends State<HomeScreen>
                         },
                       ),
                       actions: [
+                        const TailscaleTogglePill(),
+                        const LibrarianHeaderButton(),
                         if (allLibraries.length > 1)
                           Material(
                             color: cs.onSurface.withValues(alpha: 0.06),

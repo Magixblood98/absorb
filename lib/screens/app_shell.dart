@@ -91,6 +91,11 @@ import 'absorbing_screen.dart';
 import 'home_screen.dart';
 import 'library_screen.dart';
 import 'stats_screen.dart';
+import '../services/librarian_service.dart';
+import '../services/local_session_service.dart';
+import '../services/progress_sync_service.dart';
+import '../services/tailscale_service.dart';
+import 'librarian_screen.dart';
 import 'settings_screen.dart';
 import 'app_shell_navigation_policy.dart';
 import '../widgets/library_picker_sheet.dart';
@@ -783,6 +788,7 @@ class _AppShellState extends State<AppShell>
     );
     _player.addListener(_onPlayerChanged);
     _wasCasting = _cast.isCasting;
+    _wireTailscaleAndLibrarian();
     _cast.addListener(_onCastChanged);
     // Try immediately; _onLibraryChanged picks it up once data loads.
     // Deferred to post-frame so Theme.of(context) inside _deriveCoverScheme
@@ -1120,6 +1126,11 @@ class _AppShellState extends State<AppShell>
     if (_instance == this) {
       _instance = null;
       DesktopWorkspaceNavigator.unregister();
+      TailscaleService().stopPolling();
+      TailscaleService().beforeDisconnect = null;
+      TailscaleService().onConnected = null;
+      LibrarianService().stopBackgroundPolling();
+      LibrarianService().onRequestReady = null;
     }
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -1363,6 +1374,7 @@ class _AppShellState extends State<AppShell>
       ReviewService.onAppForegrounded();
     }
     unawaited(SettingsSyncService().onAppForegrounded());
+    TailscaleService().startPolling();
     _refreshDataForTab(_currentIndex);
     // Check auto sleep in case we resumed into the window
     SleepTimerService().checkAutoSleep();
@@ -1378,7 +1390,83 @@ class _AppShellState extends State<AppShell>
     SleepTimerService().onAppBackgrounded();
     AudioPlayerService.onAppBackgrounded();
     if (!AppPlatform.lacksPhonePlugins) HomeWidgetService().onAppBackgrounded();
+    TailscaleService().stopPolling();
     unawaited(SettingsSyncService().onAppBackgrounded());
+  }
+
+  void _wireTailscaleAndLibrarian() {
+    final ts = TailscaleService();
+    final librarian = LibrarianService();
+
+    ts.beforeDisconnect = () async {
+      if (!mounted) return;
+      final auth = context.read<AuthProvider>();
+      final api = auth.apiService;
+      if (api == null || auth.isSignedOut) return;
+      // Save current playback spot locally before flushing so the latest
+      // position reaches the server before the Tailscale tunnel drops.
+      final curItem = _player.currentItemId;
+      if (curItem != null && _player.hasBook) {
+        final epId = _player.currentEpisodeId;
+        final key = epId != null ? '$curItem-$epId' : curItem;
+        final posSec = _player.position.inMilliseconds / 1000.0;
+        final durSec = _player.totalDuration;
+        if (posSec > 0 && durSec > 0) {
+          await ProgressSyncService().saveLocal(
+            itemId: key,
+            currentTime: posSec,
+            duration: durSec,
+            speed: _player.speed,
+          );
+        }
+      }
+      await Future.wait([
+        ProgressSyncService().flushPendingSync(api: api, maxItems: 50),
+        ProgressSyncService().flushOfflineListeningTime(api: api),
+        LocalSessionService().flushPending(api: api),
+      ]);
+    };
+
+    ts.onConnected = () async {
+      if (!mounted) return;
+      final lib = context.read<LibraryProvider>();
+      final auth = context.read<AuthProvider>();
+      librarian.bindAuth(auth);
+      if (lib.isOffline) {
+        await lib.tryReconnect();
+      } else {
+        await lib.refreshProgressOnly();
+      }
+      if (librarian.signedIn) {
+        unawaited(librarian.refreshOpen().catchError((_) => <Map<String, dynamic>>[]));
+      }
+    };
+
+    librarian.onRequestReady = (request) {
+      if (!mounted) return;
+      final book = request['book'];
+      final title = (book is Map ? book['title'] : null)?.toString() ?? 'Your audiobook';
+      final itemId = request['library_item_id']?.toString();
+      showOverlayToast(
+        context,
+        'Ready to listen: $title',
+        icon: Icons.headphones_rounded,
+        onTap: (itemId != null && itemId.isNotEmpty)
+            ? () => showBookDetailSheet(context, itemId)
+            : null,
+      );
+    };
+
+    ts.startPolling();
+    librarian.startBackgroundPolling();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final auth = context.read<AuthProvider>();
+      librarian.bindAuth(auth);
+      if (librarian.signedIn && !context.read<LibraryProvider>().isOffline) {
+        unawaited(librarian.refreshOpen().catchError((_) => <Map<String, dynamic>>[]));
+      }
+    });
   }
 
   @override
@@ -3038,6 +3126,8 @@ class _AppShellState extends State<AppShell>
         unawaited(_openRmabSite());
       case 'bookRequests':
         unawaited(BookRequestsScreen.open(context));
+      case 'librarian':
+        unawaited(LibrarianScreen.open(context));
       case 'none':
         break;
     }

@@ -22,6 +22,7 @@ import '../widgets/book_details_card.dart';
 import '../widgets/card_chapters_sheet.dart';
 import '../services/full_screen.dart';
 import '../services/mini_window.dart';
+import '../widgets/tailscale_toggle_pill.dart';
 import '../widgets/offline_status_icon.dart';
 import '../widgets/overlay_toast.dart';
 import '../widgets/series_books_sheet.dart';
@@ -980,6 +981,7 @@ class _AbsorbingScreenState extends State<AbsorbingScreen> {
                 );
 
                 final headerActions = <Widget>[
+                  const TailscaleTogglePill(),
                   if (_player.hasBook)
                     GestureDetector(
                       onTap: _isSyncing ? null : () => _stopAndRefresh(lib),
